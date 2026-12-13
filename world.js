@@ -114,10 +114,11 @@ function drawRoadSections(cx,cy){
         ctx.fillStyle='rgba(53,39,29,0.62)';ctx.beginPath();ctx.ellipse(x-cx,y-3,18,4,0,0,7);ctx.fill();
         ctx.fillStyle='rgba(181,141,84,0.42)';ctx.beginPath();ctx.ellipse(x-cx-4,y-5,6,2,0,0,7);ctx.fill();
       }
-    }else if(section.type==='bridge'){
+    }else if(section.type==='bridge'||section.type==='metalBridge'){
+      const metal=section.type==='metalBridge';
       for(let i=0;i<3;i++){
         const x=section.x+section.width*(0.14+i*0.36),y=groundY(x)-cy;
-        ctx.strokeStyle='#62452e';ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(x-cx,y+3);ctx.lineTo(x-cx,y+45);ctx.stroke();
+        ctx.strokeStyle=metal?'#37474f':'#62452e';ctx.lineWidth=7;ctx.beginPath();ctx.moveTo(x-cx,y+3);ctx.lineTo(x-cx,y+45);ctx.stroke();
         ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-cx-12,y+45);ctx.lineTo(x-cx+12,y+45);ctx.stroke();
       }
       ctx.beginPath();
@@ -125,13 +126,13 @@ function drawRoadSections(cx,cy){
         const px=x-cx,py=groundY(x)-cy-2;
         if(x===section.x)ctx.moveTo(px,py);else ctx.lineTo(px,py);
       }
-      ctx.strokeStyle='#573b2b';ctx.lineWidth=13;ctx.stroke();
-      ctx.strokeStyle='#bb8952';ctx.lineWidth=8;ctx.stroke();
+      ctx.strokeStyle=metal?'#263238':'#573b2b';ctx.lineWidth=13;ctx.stroke();
+      ctx.strokeStyle=metal?'#78909c':'#bb8952';ctx.lineWidth=8;ctx.stroke();
       for(let x=section.x+8;x<section.x+section.width;x+=25){
         const y=groundY(x)-cy-6;
-        ctx.strokeStyle='#62452e';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-cx,y-2);ctx.lineTo(x-cx,y+3);ctx.stroke();
+        ctx.strokeStyle=metal?'#cfd8dc':'#62452e';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-cx,y-2);ctx.lineTo(x-cx,y+3);ctx.stroke();
       }
-      ctx.strokeStyle='#d2aa70';ctx.lineWidth=3;ctx.beginPath();
+      ctx.strokeStyle=metal?'#b0bec5':'#d2aa70';ctx.lineWidth=3;ctx.beginPath();
       ctx.moveTo(sx,groundY(section.x)-cy-18);ctx.lineTo(ex,groundY(section.x+section.width)-cy-18);ctx.stroke();
     }
     const label=ROAD_SECTION_INFO[section.type].label;
@@ -371,16 +372,24 @@ function drawWorld(){
   drawLaunchRamps(camX,camY);
   drawRollingBalls(camX,camY);
   drawRandomizerSpots(camX,camY);
-  const firstMarker=Math.max(nextCheckpoint,Math.floor(Math.max(0,(camX-START_X)/PPM)/500)*500);
-  for(let marker=firstMarker;marker<=firstMarker+1000;marker+=500){
+  const visibleMarker=Math.floor(Math.max(0,(camX-START_X)/PPM)/500)*500;
+  const markers=[visibleMarker,visibleMarker+500,visibleMarker+1000];
+  if(lastCheckpointDist>0)markers.push(lastCheckpointDist);
+  for(const marker of [...new Set(markers)].sort((a,b)=>a-b)){
     const mx=START_X+marker*PPM,sx=mx-camX,gy=groundY(mx)-camY;
     if(sx<-30||sx>W+30)continue;
-    ctx.strokeStyle='#f4f1dc';ctx.lineWidth=4;
+    const active=marker===lastCheckpointDist&&lastCheckpointDist>0;
+    const passed=marker<lastCheckpointDist;
+    ctx.strokeStyle=active?'#00e5ff':passed?'#80deea':'#f4f1dc';ctx.lineWidth=active?6:4;
     ctx.beginPath();ctx.moveTo(sx,gy-5);ctx.lineTo(sx,gy-76);ctx.stroke();
-    ctx.fillStyle='#29b6f6';ctx.beginPath();
+    ctx.fillStyle=active?'#00e5ff':passed?'#00acc1':'#29b6f6';ctx.beginPath();
     ctx.moveTo(sx,gy-76);ctx.lineTo(sx+30,gy-65);ctx.lineTo(sx,gy-54);ctx.closePath();ctx.fill();
     ctx.fillStyle='#fff';ctx.font='bold 10px Verdana';ctx.textAlign='left';ctx.textBaseline='middle';
     ctx.fillText(marker+'m',sx+3,gy-65);
+    if(active){
+      ctx.fillStyle='#00e5ff';ctx.font='bold 8px Verdana';ctx.textAlign='center';
+      ctx.fillText('ACTIVE',sx,gy-88);
+    }
   }
   if(save.best>0){
     const bestX=START_X+save.best*PPM,sx=bestX-camX;

@@ -54,7 +54,7 @@ function drawHUD(){
   uiButton(W-91,8,38,40,'G',()=>{garageReturn='play';navigateTo('garage');},{color:'#8e5bb7',font:16});
   uiButton(W-46,8,38,40,'Ⅱ',()=>togglePause(),{color:'#607d8b',font:16});
   const kmh=Math.round(Math.abs(car.vx)/PPM*3.6);
-  const gaugeX=W/2,gaugeY=H-58,gaugeR=34;
+  const gaugeX=W/2,gaugeY=H-112,gaugeR=31;
   ctx.fillStyle='rgba(0,0,0,0.35)';ctx.beginPath();ctx.arc(gaugeX,gaugeY,gaugeR,0,7);ctx.fill();
   ctx.strokeStyle='rgba(255,255,255,0.8)';ctx.lineWidth=2;
   ctx.beginPath();ctx.arc(gaugeX,gaugeY,gaugeR-3,Math.PI,Math.PI*2);ctx.stroke();
@@ -78,27 +78,29 @@ function drawHUD(){
     ctx.font='bold 9px Verdana';ctx.fillStyle='#ff8a80';
     ctx.fillText('REVERSE',gaugeX,gaugeY-13);
   }
-  const ph=Math.min(140,H*0.22),py=H-ph;
+  ctx.fillStyle='#fff';ctx.font='bold 10px Verdana';ctx.textAlign='center';
+  ctx.fillText(lastCheckpointDist>0?
+    'CHECKPOINT '+lastCheckpointDist+'m  ·  STREAK x'+checkpointStreak:
+    'NEXT CHECKPOINT '+nextCheckpoint+'m',W/2,114);
+
   ctx.textBaseline='middle';
-  ctx.fillStyle=input.brake?'rgba(229,57,53,0.55)':'rgba(229,57,53,0.28)';
-  rr(10,py,W*0.30,ph-10,14);ctx.fill();
-  ctx.strokeStyle='rgba(255,255,255,0.5)';ctx.lineWidth=2;rr(10,py,W*0.30,ph-10,14);ctx.stroke();
-  ctx.fillStyle='#fff';ctx.font='bold 14px Verdana';ctx.textAlign='center';
-  ctx.fillText('BRAKE / REV',10+W*0.15,py+(ph-10)/2);
-  ctx.fillStyle=input.gas?'rgba(76,175,80,0.55)':'rgba(76,175,80,0.28)';
-  rr(W-W*0.30-10,py,W*0.30,ph-10,14);ctx.fill();
-  ctx.strokeStyle='rgba(255,255,255,0.5)';rr(W-W*0.30-10,py,W*0.30,ph-10,14);ctx.stroke();
-  ctx.fillStyle='#fff';ctx.fillText('GAS ▶▶',W-W*0.15-10,py+(ph-10)/2);
-  const actionY=py-42,actionFont=Math.max(9,Math.min(11,W*0.032));
+  const safeBottom=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom'))||10;
+  const controlH=Math.min(72,Math.max(56,H*0.13));
+  const gap=7,clusterLimit=Math.max(96,(W-24-2*gap)/2);
+  const actionW=Math.min(66,Math.max(48,Math.min(controlH*0.92,clusterLimit-55)));
+  const pedalW=Math.max(48,Math.min(96,clusterLimit-actionW-gap));
+  const clusterW=pedalW+actionW+gap;
+  const py=H-controlH-Math.max(8,safeBottom);
+  const leftX=12,rightX=W-12-clusterW;
+  uiButton(leftX,py,pedalW,controlH,'BRAKE',()=>{},
+    {color:input.brake?'#d8433e':'#a83230',font:11,hold:'brake'});
   const jumpLabel=jumpCooldown>0?'JUMP '+jumpCooldown.toFixed(1):'JUMP';
-  uiButton(W/2-62,actionY,58,32,jumpLabel,queueJump,
-    {color:jumpCooldown>0?'#607d8b':'#039be5',font:actionFont});
-  uiButton(W/2+4,actionY,58,32,'BOOST',()=>{},
-    {color:(input.boostKey||input.boostTouch)?'#00acc1':'#00838f',font:actionFont,hold:'boost'});
-  const charge=Math.max(0,Math.min(1,1-jumpCooldown/jumpCooldownMax()));
-  ctx.fillStyle='rgba(0,0,0,0.5)';rr(W/2-62,actionY+34,58,4,2);ctx.fill();
-  ctx.fillStyle=jumpCooldown<=0?'#80de81':'#4fc3f7';
-  if(charge>0){rr(W/2-62,actionY+34,58*charge,4,2);ctx.fill();}
+  uiButton(leftX+pedalW+gap,py,actionW,controlH,jumpLabel,queueJump,
+    {color:jumpCooldown>0?'#607d8b':'#039be5',font:10});
+  uiButton(rightX,py,pedalW,controlH,'GAS',()=>{},
+    {color:input.gas?'#388e3c':'#287c32',font:12,hold:'gas'});
+  uiButton(rightX+pedalW+gap,py,actionW,controlH,'BOOST',()=>{},
+    {color:(input.boostKey||input.boostTouch)?'#00acc1':'#00838f',font:10,hold:'boost'});
 }
 function drawMenu(){
   drawBackground(menuCam);
@@ -150,7 +152,7 @@ function drawMenu(){
   uiButton(W-52,8,42,42,save.muted?'✕':'♪',toggleMute,{color:'#607d8b',font:16});
   uiButton(W-160,8,98,42,'RESET',()=>{
     if(window.confirm('Are you sure you want to reset all saved progress?')){
-      saveToastText=resetProgress()?'PROGRESS RESET':'SAVE FAILED';saveToastUntil=gameTime+1.5;
+      fullResetGame();
     }
   },{color:'#b23b37',font:13});
   if(gameTime<saveToastUntil){ctx.fillStyle=saveToastText==='SAVE FAILED'?'#ff8a80':'#80de81';ctx.font='bold 10px Verdana';ctx.textAlign='center';ctx.fillText(saveToastText,W-110,62);}
@@ -301,15 +303,17 @@ function drawRouteGuide(){
   ctx.textAlign='center';ctx.textBaseline='middle';
   ctx.font='900 30px Verdana';ctx.fillStyle='#ffe082';ctx.fillText('ROAD SECTIONS',W/2,48);
   ctx.font='bold 11px Verdana';ctx.fillStyle='#fff';ctx.fillText('A new section appears about every 180–230m',W/2,72);
-  const types=['mud','bridge','bumpy','stunt','randomizer'];
-  const top=98,rowH=Math.min(72,(H-154)/types.length);
+  const types=['climb','mud','bridge','metalBridge','bumpy','stunt','randomizer'];
+  const cols=2,gap=8,cardW=(W-32-gap)/cols,rows=Math.ceil(types.length/cols);
+  const top=94,rowH=Math.min(78,(H-top-22)/rows);
   for(let i=0;i<types.length;i++){
-    const info=ROAD_SECTION_INFO[types[i]],y=top+i*rowH;
-    ctx.fillStyle='rgba(255,255,255,0.13)';rr(16,y,W-32,rowH-7,9);ctx.fill();
-    ctx.fillStyle=info.color;ctx.font='bold 13px Verdana';ctx.textAlign='left';
-    ctx.fillText(info.label,28,y+20);
-    ctx.fillStyle='rgba(255,255,255,0.88)';ctx.font='10px Verdana';
-    ctx.fillText(info.hint,28,y+42);
+    const info=ROAD_SECTION_INFO[types[i]],col=i%cols,row=Math.floor(i/cols);
+    const x=16+col*(cardW+gap),y=top+row*rowH;
+    ctx.fillStyle='rgba(255,255,255,0.13)';rr(x,y,cardW,rowH-6,9);ctx.fill();
+    ctx.fillStyle=info.color;ctx.font='bold 12px Verdana';ctx.textAlign='left';
+    ctx.fillText(info.label,x+10,y+18);
+    ctx.fillStyle='rgba(255,255,255,0.88)';ctx.font='9px Verdana';
+    ctx.fillText(info.hint,x+10,y+38,cardW-20);
   }
   uiButton(16,16,92,38,'← BACK',goBack,{color:'#607d8b',font:13});
 }
@@ -334,18 +338,26 @@ function drawOver(){
     ctx.fillStyle=(gameTime*3|0)%2?'#ffeb3b':'#ff9800';
     ctx.font='900 22px Verdana';ctx.fillText('★ NEW BEST! ★',W/2,py+234);
   }
-  uiButton(px+30,py+ph-70,150,50,'RETRY',startRun,{color:'#4caf50'});
+  uiButton(px+30,py+ph-70,150,50,lastCheckpointDist>0?'CHECKPOINT RETRY':'RETRY',restartAtCheckpoint,{color:'#4caf50'});
   uiButton(px+pw-180,py+ph-70,150,50,'MENU',goBack,{color:'#78909c'});
 }
 function drawPause(){
   drawWorld();
   ctx.fillStyle='rgba(0,0,0,0.6)';ctx.fillRect(0,0,W,H);
   ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.font='900 42px Verdana';ctx.fillStyle='#fff';ctx.fillText('PAUSED',W/2,H*0.28);
-  uiButton(W/2-110,H*0.40,220,52,'RESUME',()=>togglePause(),{color:'#4caf50'});
-  uiButton(W/2-110,H*0.40+64,220,52,'RESTART',startRun,{color:'#ff9800'});
-  uiButton(W/2-110,H*0.40+128,220,52,'MENU',goBack,{color:'#78909c'});
-  uiButton(W/2-110,H*0.40+192,220,44,save.muted?'SOUND: OFF':'SOUND: ON',toggleMute,{color:'#607d8b',font:15});
+  const compact=H<500;
+  const titleY=compact?H*0.16:H*0.28;
+  const firstY=compact?H*0.26:H*0.40;
+  const rowH=compact?44:64;
+  const buttonH=compact?38:52;
+  ctx.font='900 '+(compact?30:42)+'px Verdana';ctx.fillStyle='#fff';ctx.fillText('PAUSED',W/2,titleY);
+  uiButton(W/2-110,firstY,220,buttonH,'RESUME',()=>togglePause(),{color:'#4caf50'});
+  uiButton(W/2-110,firstY+rowH,220,buttonH,'RESTART',startRun,{color:'#ff9800'});
+  uiButton(W/2-110,firstY+rowH*2,220,buttonH,'MENU',goBack,{color:'#78909c'});
+  uiButton(W/2-110,firstY+rowH*3,220,compact?36:44,save.muted?'SOUND: OFF':'SOUND: ON',toggleMute,{color:'#607d8b',font:15});
+  uiButton(W/2-110,firstY+rowH*4,220,compact?36:44,'FULL RESET',()=>{
+    if(window.confirm('Reset all vehicles, upgrades, coins, diamonds, and run progress?'))fullResetGame();
+  },{color:'#b23b37',font:14});
 }
 function draw(){
   ctx.save();

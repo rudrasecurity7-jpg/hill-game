@@ -12,19 +12,21 @@ const canvas=document.getElementById('game'), ctx=canvas.getContext('2d');
 let W=0,H=0;
 function resize(){
   const DPR=Math.min(2,window.devicePixelRatio||1);
-  W=window.innerWidth; H=window.innerHeight;
+  W=document.documentElement.clientWidth||window.innerWidth;
+  H=window.visualViewport?window.visualViewport.height:window.innerHeight;
   canvas.width=W*DPR; canvas.height=H*DPR;
   canvas.style.width=W+'px'; canvas.style.height=H+'px';
   ctx.setTransform(DPR,0,0,DPR,0,0);
 }
 window.addEventListener('resize',resize); resize();
+if(window.visualViewport)window.visualViewport.addEventListener('resize',resize);
 window.addEventListener('contextmenu',e=>e.preventDefault());
 
 // ---------------- Save ----------------
 const SAVE_KEY='hillclimb_save_v2';
 const save={coins:0,diamonds:0,best:0,upg:{engine:0,tires:0,susp:0,fuel:0,boost:0,jump:0},veh:0,
   unlocked:[true,false,false,true,false,false,false,false,false,false,false,false,false,false,false,false,false,false,false],
-  muted:false,paint:{},world:0};
+  muted:false,paint:{},world:0,runCheckpointDist:0,runCheckpointX:140,runCheckpointY:0,runCheckpointAngle:0};
 let storedSave=null;
 try{const s=JSON.parse(localStorage.getItem(SAVE_KEY));if(s&&typeof s==='object')storedSave=s;}catch(e){console.warn('Unable to read saved game data',e);}
 function persist(){
@@ -127,11 +129,13 @@ function gravityAt(x,vehicleScale){
   const mode=GRAVITY_MODES[zone?zone.mode:0];
   return{zone,mode,gravity:WORLDS[save.world].gravity*(vehicleScale||1)*mode.multiplier+mode.offset};
 }
-const ROAD_SECTION_PLAN=['randomizer','mud','bridge','randomizer','stunt','bumpy','mud','randomizer','bridge','bumpy','stunt','randomizer'];
+const ROAD_SECTION_PLAN=['randomizer','climb','mud','bridge','randomizer','stunt','metalBridge','bumpy','mud','randomizer','bridge','climb','bumpy','stunt','randomizer'];
 const ROAD_SECTION_INFO={
   randomizer:{label:'MYSTERY SPOT',color:'#c47aff',hint:'One surprise: balls, launch pad, or gravity shift.'},
+  climb:{label:'STEEP CLIMB',color:'#ffb74d',hint:'Hold torque uphill; balance carefully over the crest.'},
   mud:{label:'MUD PIT',color:'#a88756',hint:'Loose mud slows wheels; grip and boost help.'},
   bridge:{label:'BRIDGE',color:'#d2a35f',hint:'Plank span flexes gently under vehicle weight.'},
+  metalBridge:{label:'METAL BRIDGE',color:'#90a4ae',hint:'Slippery steel rewards measured speed and air tilt.'},
   bumpy:{label:'BUMP RUN',color:'#83c46b',hint:'Short rolling bumps reward steady throttle.'},
   stunt:{label:'STUNT HILL',color:'#ffad4d',hint:'A smooth crest offers airtime and flip chances.'}
 };
@@ -141,6 +145,10 @@ function applySavedData(){
   save.coins=Math.max(0,Math.floor(Number(s.coins)||0));
   save.diamonds=Math.max(0,Math.floor(Number(s.diamonds)||0));
   save.best=Math.max(0,Math.floor(Number(s.best)||0));
+  save.runCheckpointDist=Math.max(0,Math.floor(Number(s.runCheckpointDist)||0));
+  save.runCheckpointX=Number.isFinite(Number(s.runCheckpointX))?Math.max(140,Number(s.runCheckpointX)):140;
+  save.runCheckpointY=Number.isFinite(Number(s.runCheckpointY))?Number(s.runCheckpointY):0;
+  save.runCheckpointAngle=Number.isFinite(Number(s.runCheckpointAngle))?Number(s.runCheckpointAngle):0;
   if(s.upg&&typeof s.upg==='object')for(const u of UPG)save.upg[u.key]=Math.max(0,Math.min(u.max,Math.floor(Number(s.upg[u.key])||0)));
   save.veh=Math.max(0,Math.min(VEHICLES.length-1,Math.floor(Number(s.veh)||0)));
   save.unlocked=VEHICLES.map((v,i)=>i===0||i===3||!!(s.unlocked&&s.unlocked[i]));
@@ -177,6 +185,7 @@ function resetProgress(){
   save.coins=0;save.diamonds=0;save.best=0;save.upg={engine:0,tires:0,susp:0,fuel:0,boost:0,jump:0};
   save.veh=0;save.unlocked=VEHICLES.map((v,i)=>i===0||i===3);
   save.world=0;save.paint={};save.muted=muted;
+  save.runCheckpointDist=0;save.runCheckpointX=140;save.runCheckpointY=0;save.runCheckpointAngle=0;
   VEHICLES.forEach((v,i)=>v.color=DEFAULT_VEHICLE_COLORS[i]);
   return persist();
 }
@@ -222,10 +231,15 @@ function surfaceAt(x){
     grip+=(0.5-grip)*overlay.weight;
     rolling+=(2.55-rolling)*overlay.weight;
     if(overlay.weight>0.48){name='MUD';edge='#b58a54';detail='#60452f';}
-  }else if(overlay&&overlay.section.type==='bridge'){
-    grip+=(0.96-grip)*overlay.weight;
-    rolling+=(0.82-rolling)*overlay.weight;
-    if(overlay.weight>0.48){name='BRIDGE';edge='#d8ae6d';detail='#6b4c32';}
+  }else if(overlay&&(overlay.section.type==='bridge'||overlay.section.type==='metalBridge')){
+    const metal=overlay.section.type==='metalBridge';
+    const bridgeGrip=metal?0.68:0.96,bridgeRolling=metal?0.62:0.82;
+    grip+=(bridgeGrip-grip)*overlay.weight;
+    rolling+=(bridgeRolling-rolling)*overlay.weight;
+    if(overlay.weight>0.48){
+      name=metal?'METAL BRIDGE':'BRIDGE';
+      edge=metal?'#90a4ae':'#d8ae6d';detail=metal?'#455a64':'#6b4c32';
+    }
   }
   return{name,grip,rolling,edge,detail};
 }
@@ -265,7 +279,15 @@ function groundY(x){
         h+=Math.pow(Math.sin(Math.PI*t),1.25)*92*envelope;
       }
     }
-    if(section.type==='bridge'&&car&&car.bridgeLoad>0&&x>=section.x&&x<=section.x+section.width){
+    if(t>=0&&t<=1&&section.type==='climb'){
+      const rise=smooth(Math.max(0,Math.min(1,t/0.43)));
+      const fall=smooth(Math.max(0,Math.min(1,(t-0.63)/0.37)));
+      h+=175*(rise-fall);
+    }
+    if(t>=0&&t<=1&&(section.type==='bridge'||section.type==='metalBridge')){
+      h+=Math.pow(Math.sin(Math.PI*t),1.2)*(section.type==='metalBridge'?36:26);
+    }
+    if((section.type==='bridge'||section.type==='metalBridge')&&car&&car.bridgeLoad>0&&x>=section.x&&x<=section.x+section.width){
       const support=Math.max(0,1-Math.abs(x-car.x)/(section.width*0.34));
       const mass=VEHICLES[save.veh].mass;
       h-=support*car.bridgeLoad*Math.min(9,3+mass*2.2);
@@ -284,30 +306,48 @@ let camX=0,camY=0,menuCam=0,menuCamY=0;
 let dist=0,runCoins=0,flips=0,landedFlips=0,flipsInFlight=0,airTime=0,rotAccum=0,airGrace=0,wasInAir=false;
 let gameTime=0,runTime=0,nextCoinX=0,nextFuelX=0,nextDiamondX=0,nextSectionX=0,routeSectionIndex=0;
 let deadTimer=0,stuckTimer=0,upsideDownTimer=0,fuelOutTimer=0,exTimer=0;
-let nextCheckpoint=500,lowFuelWarned=false,garageReturn='menu';
+let nextCheckpoint=500,lastCheckpointDist=0,checkpointX=START_X,checkpointStreak=0;
+let checkpointState={dist:0,x:START_X,y:0,angle:0},lowFuelWarned=false,garageReturn='menu';
 let lastSurface='DIRT';
 let dieReason='',newBest=false,beatBest=false,shake=0,acc=0;
 let activeGravityMode=GRAVITY_MODES[0],activeGravityZone=null;
 let wheelSpin=[0,0],comp=[0,0];
 let uiButtons=[],dustTimer=[0,0],saveToastUntil=0,emberTimer=0;
 let saveToastText='SAVED';
-let boostMeter=0,jumpCooldown=0,boostFxTimer=0,jumpBufferTimer=0;
+let boostMeter=0,jumpCooldown=0,boostFxTimer=0,jumpBufferTimer=0,landingGripTimer=0;
 
+function checkpointPose(x,v){
+  const bridgeLoad=car?car.bridgeLoad:0;
+  if(car)car.bridgeLoad=0;
+  const angle=Math.atan(slopeAt(x)),ca=Math.cos(angle),sa=Math.sin(angle);
+  let y=0;
+  for(const axle of v.axles){
+    const wheelX=x+axle*ca-v.wheelY*sa;
+    const wheelOffsetY=axle*sa+v.wheelY*ca;
+    y+=groundY(wheelX)-wheelOffsetY-v.wheelR;
+  }
+  if(car)car.bridgeLoad=bridgeLoad;
+  return{x,y:y/v.axles.length,angle};
+}
 function startRun(){
   if(state==='play'&&car&&car.dead)return;
   const v=VEHICLES[save.veh];
   coinsArr=[];fuelsArr=[];diamondsArr=[];ballsArr=[];rampsArr=[];gravityZonesArr=[];randomizerSpotsArr=[];roadSectionsArr=[];popups=[];particles=[];
+  const initialCheckpoint=checkpointPose(START_X,v);
+  checkpointState={dist:0,x:initialCheckpoint.x,y:initialCheckpoint.y,angle:initialCheckpoint.angle};
+  save.runCheckpointDist=0;save.runCheckpointX=initialCheckpoint.x;
+  save.runCheckpointY=initialCheckpoint.y;save.runCheckpointAngle=initialCheckpoint.angle;persist();
   routeSectionIndex=0;nextSectionX=START_X+210*PPM;
-  car={x:START_X,y:groundY(START_X)-70,vx:0,vy:0,angle:0,av:0,longitudinalAccel:0,bridgeLoad:0,fuel:maxFuel(),dead:false,driverLean:0,driverKnockout:false};
+  car={x:initialCheckpoint.x,y:initialCheckpoint.y,vx:0,vy:0,angle:initialCheckpoint.angle,av:0,longitudinalAccel:0,bridgeLoad:0,fuel:maxFuel(),dead:false,driverLean:0,driverKnockout:false};
   camX=car.x-W*0.36; camY=car.y-H*0.55;
   dist=0;runCoins=0;flips=0;landedFlips=0;flipsInFlight=0;airTime=0;rotAccum=0;airGrace=0;wasInAir=false;
   runTime=0;
   nextCoinX=600;nextFuelX=6000;nextDiamondX=1200;
   deadTimer=0;stuckTimer=0;upsideDownTimer=0;fuelOutTimer=0;shake=0;acc=0;
   activeGravityMode=GRAVITY_MODES[0];activeGravityZone=null;
-  nextCheckpoint=500;lowFuelWarned=false;dustTimer=[0,0];
+  nextCheckpoint=500;lastCheckpointDist=0;checkpointX=initialCheckpoint.x;checkpointStreak=0;lowFuelWarned=false;dustTimer=Array(v.axles.length).fill(0);
   boostMeter=boostCapacity();jumpCooldown=0;boostFxTimer=0;
-  jumpBufferTimer=0;
+  jumpBufferTimer=0;landingGripTimer=0;
   lastSurface=surfaceAt(car.x).name;
   wheelSpin=Array(v.axles.length).fill(0);comp=Array(v.axles.length).fill(0);
   newBest=false;beatBest=false;dieReason='';
@@ -323,9 +363,64 @@ function finishRun(){
   clearControls(false);
   state='over';
 }
+function clearHazardsNear(x,radius){
+  ballsArr=ballsArr.filter(ball=>Math.abs(ball.x-x)>radius);
+  rampsArr=rampsArr.filter(ramp=>ramp.x+ramp.width<x-radius||ramp.x>x+radius);
+  randomizerSpotsArr=randomizerSpotsArr.filter(spot=>spot.x+spot.width<x-radius||spot.x>x+radius);
+  gravityZonesArr=gravityZonesArr.filter(zone=>zone.x+zone.width<x-radius||zone.x>x+radius);
+}
+function respawnAtCheckpoint(){
+  if(!car||lastCheckpointDist<=0)return false;
+  const v=VEHICLES[save.veh];
+  clearHazardsNear(checkpointState.x,900);
+  car={
+    x:checkpointState.x,y:checkpointState.y,vx:0,vy:0,angle:checkpointState.angle,av:0,
+    longitudinalAccel:0,bridgeLoad:0,fuel:maxFuel(),dead:false,driverLean:0,driverKnockout:false
+  };
+  dist=checkpointState.dist;
+  nextCheckpoint=checkpointState.dist+500;
+  camX=car.x-W*0.36;camY=car.y-H*0.55;
+  deadTimer=0;stuckTimer=0;upsideDownTimer=0;fuelOutTimer=0;airTime=0;rotAccum=0;
+  airGrace=0;wasInAir=false;flipsInFlight=0;jumpCooldown=0;jumpBufferTimer=0;
+  landingGripTimer=0;shake=0;acc=0;
+  boostMeter=boostCapacity();boostFxTimer=0;
+  activeGravityMode=GRAVITY_MODES[0];activeGravityZone=null;
+  lastSurface=surfaceAt(car.x).name;
+  wheelSpin=Array(v.axles.length).fill(0);comp=Array(v.axles.length).fill(0);
+  dustTimer=Array(v.axles.length).fill(0);
+  popups=[];particles=[];
+  dieReason='';
+  clearControls(true);
+  addPopup(car.x,car.y-100,'RESPAWN · CHECKPOINT '+dist+'m','#80deea');
+  if(state!=='play')navigateTo('play',true);
+  return true;
+}
+function fullResetGame(){
+  if(!resetProgress())return false;
+  coinsArr=[];fuelsArr=[];diamondsArr=[];ballsArr=[];rampsArr=[];gravityZonesArr=[];randomizerSpotsArr=[];roadSectionsArr=[];popups=[];particles=[];
+  car=null;
+  dist=0;runCoins=0;flips=0;landedFlips=0;flipsInFlight=0;airTime=0;rotAccum=0;airGrace=0;wasInAir=false;
+  runTime=0;deadTimer=0;stuckTimer=0;upsideDownTimer=0;fuelOutTimer=0;exTimer=0;shake=0;acc=0;
+  nextCoinX=0;nextFuelX=0;nextDiamondX=0;nextSectionX=0;routeSectionIndex=0;
+  nextCheckpoint=500;lastCheckpointDist=0;checkpointX=START_X;checkpointStreak=0;
+  checkpointState={dist:0,x:START_X,y:0,angle:0};landingGripTimer=0;
+  boostMeter=0;jumpCooldown=0;boostFxTimer=0;jumpBufferTimer=0;
+  activeGravityMode=GRAVITY_MODES[0];activeGravityZone=null;
+  lowFuelWarned=false;lastSurface='DIRT';wheelSpin=[0,0];comp=[0,0];dustTimer=[0,0];
+  dieReason='';newBest=false;beatBest=false;
+  clearControls(true);
+  navigateTo('menu',true);
+  menuCam=0;menuCamY=0;
+  saveToastText='PROGRESS RESET';saveToastUntil=gameTime+1.5;
+  return true;
+}
+function restartAtCheckpoint(){
+  if(state!=='over'||lastCheckpointDist<=0)return startRun();
+  respawnAtCheckpoint();
+}
 function die(reason){
   if(state!=='play'||!car||car.dead)return;
-  if(!['DRIVER HIT','FLIPPED OVER','STUCK','OUT OF FUEL'].includes(reason))return;
+  if(!['DRIVER HIT','FLIPPED OVER','ROOF SLAM','STUCK','OUT OF FUEL'].includes(reason))return;
   if(reason==='DRIVER HIT'&&(!Number.isFinite(car.headGroundGap)||car.headGroundGap>9))return;
   if(reason==='FLIPPED OVER'&&upsideDownTimer<=2.2)return;
   if(reason==='STUCK'&&stuckTimer<=5)return;
@@ -423,11 +518,15 @@ window.addEventListener('keyup',e=>{
   syncInputState();
 });
 canvas.addEventListener('pointerdown',e=>{
+  e.preventDefault();
   initAudio(); if(AC&&AC.state==='suspended')AC.resume();
   const x=e.clientX,y=e.clientY;
   for(const b of uiButtons){
     if(x>=b.x&&x<=b.x+b.w&&y>=b.y&&y<=b.y+b.h){
-      if(b.hold==='boost'&&state==='play'){
+      if((b.hold==='gas'||b.hold==='brake')&&state==='play'){
+        activePedals.set(e.pointerId,b.hold);syncInputState();
+        if(canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);
+      }else if(b.hold==='boost'&&state==='play'){
         if(!activeBoostPointers.size)sndClick();
         activeBoostPointers.add(e.pointerId);syncInputState();
         if(canvas.setPointerCapture)canvas.setPointerCapture(e.pointerId);

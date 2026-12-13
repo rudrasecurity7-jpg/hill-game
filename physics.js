@@ -3,7 +3,7 @@
 function genAhead(){
   while(nextSectionX<car.x+W*1.5){
     const type=ROAD_SECTION_PLAN[routeSectionIndex%ROAD_SECTION_PLAN.length];
-    const width=type==='randomizer'?94:type==='bridge'?1180:type==='stunt'?1080:type==='mud'?1020:940;
+    const width=type==='randomizer'?94:type==='bridge'?920:type==='metalBridge'?760:type==='climb'?980:type==='stunt'?1080:type==='mud'?1020:940;
     const section={x:nextSectionX,width,type,index:routeSectionIndex};
     roadSectionsArr.push(section);
     if(type==='randomizer')randomizerSpotsArr.push({x:section.x,width:section.width,triggered:false,effect:null});
@@ -35,7 +35,7 @@ function genAhead(){
   rampsArr=rampsArr.filter(ramp=>!ramp.triggered||ramp.x+ramp.width>car.x-700);
   gravityZonesArr=gravityZonesArr.filter(zone=>(!zone.expiresAt||runTime<zone.expiresAt)&&zone.x+zone.width>car.x-1200);
   randomizerSpotsArr=randomizerSpotsArr.filter(spot=>spot.x+spot.width>car.x-500&&(!spot.triggered||runTime<spot.revealUntil));
-  roadSectionsArr=roadSectionsArr.filter(section=>section.x+section.width>car.x-1200);
+  roadSectionsArr=roadSectionsArr.filter(section=>section.x+section.width>checkpointState.x-1200);
 }
 
 function advanceBalls(dt){
@@ -174,7 +174,10 @@ function physics(dt){
   dt=Math.min(dt,0.05);
   if(car.dead){
     deadTimer+=dt;
-    if(deadTimer>0.9)finishRun();
+    if(deadTimer>0.9){
+      if(lastCheckpointDist>0)respawnAtCheckpoint();
+      else finishRun();
+    }
     return;
   }
   runTime+=dt;
@@ -198,6 +201,7 @@ function physics(dt){
   const gas=input.gas&&car.fuel>0&&!car.dead;
   const brake=input.brake&&!car.dead;
   const boosting=(input.boostKey||input.boostTouch)&&boostMeter>0&&!car.dead;
+  landingGripTimer=Math.max(0,landingGripTimer-dt);
   jumpCooldown=Math.max(0,jumpCooldown-dt);
 
   // fuel
@@ -270,7 +274,7 @@ function physics(dt){
         if(vt>35)Ft-=3600;                                          // brake while moving forward
         else Ft-=eng*driveShare*0.9;                                // reverse drive, including from rest
       }
-      const maxFt=Fn*1.5*vehicleGrip*material.grip+30; // surface-dependent tire grip
+      const maxFt=Fn*1.5*vehicleGrip*material.grip*(landingGripTimer>0?1.12:1)+30; // surface-dependent tire grip
       const FtC=Math.max(-maxFt,Math.min(maxFt,Ft));
       if(gas&&Math.abs(Ft-FtC)>50)wheelSpin[i]+=10*dt;              // burnout visual
 
@@ -285,7 +289,7 @@ function physics(dt){
         dustTimer[i]-=dt;
         if(dustTimer[i]<=0){
           dustTimer[i]=0.045+Math.random()*0.045;
-          const dust=material.name==='ICE'?'rgba(220,248,255,0.8)':material.name==='MUD'?'rgba(92,65,43,0.78)':material.name==='BRIDGE'?'rgba(195,153,95,0.42)':material.name==='SAND'?'rgba(220,185,121,0.62)':material.name==='GRAVEL'?'rgba(171,151,126,0.65)':'rgba(181,137,89,0.55)';
+          const dust=material.name==='ICE'?'rgba(220,248,255,0.8)':material.name==='MUD'?'rgba(92,65,43,0.78)':material.name==='BRIDGE'?'rgba(195,153,95,0.42)':material.name==='METAL BRIDGE'?'rgba(176,190,197,0.5)':material.name==='SAND'?'rgba(220,185,121,0.62)':material.name==='GRAVEL'?'rgba(171,151,126,0.65)':'rgba(181,137,89,0.55)';
           particles.push({x:Px-Nx*v.wheelR,y:Py-Ny*v.wheelR,
             vx:-Tx*(25+Math.random()*55),vy:-35-Math.random()*45,
             t:0,life:0.35+Math.random()*0.35,
@@ -303,7 +307,8 @@ function physics(dt){
     }
     comp[i]+=(target-comp[i])*Math.min(1,18*dt);   // visual suspension
   }
-  car.bridgeLoad=contacts>0&&surfaceAt(car.x).name==='BRIDGE'?Math.min(1,contacts/axles.length):0;
+  const bridgeMaterial=surfaceAt(car.x).name;
+  car.bridgeLoad=contacts>0&&(bridgeMaterial==='BRIDGE'||bridgeMaterial==='METAL BRIDGE')?Math.min(1,contacts/axles.length):0;
 
   let rampLaunched=false;
   for(const ramp of rampsArr){
@@ -429,11 +434,20 @@ function physics(dt){
     }else if(wasInAir)flipsInFlight=0;
     if(wasInAir&&airTime>0.12){
       const impact=Math.max(0,car.vy);
+      const slopeAngle=Math.atan(slopeAt(car.x));
+      const angleError=Math.atan2(Math.sin(slopeAngle-car.angle),Math.cos(slopeAngle-car.angle));
+      if(impact>260&&Math.abs(angleError)>1.95){
+        die('ROOF SLAM');
+        return;
+      }
+      if(Math.abs(angleError)<0.24&&impact<190){
+        landingGripTimer=1.5;
+        car.vx+=Math.sign(car.vx||1)*Math.min(30,10+impact*0.06);
+        addPopup(car.x,car.y-82,'WHEEL-FIRST · GRIP BONUS','#80deea');
+      }
       if(impact>180){
         car.av*=impact>420?0.38:0.62;
         impactLean=Math.sign(car.vx||1)*Math.min(0.3,impact*0.0003);
-        const slopeAngle=Math.atan(slopeAt(car.x));
-        const angleError=Math.atan2(Math.sin(slopeAngle-car.angle),Math.cos(slopeAngle-car.angle));
         car.angle+=angleError*Math.min(0.12,impact*0.00012);
         shake=Math.max(shake,Math.min(13,impact*0.018));
         sndLand(impact);
@@ -455,10 +469,22 @@ function physics(dt){
 
   // distance / best
   dist=Math.max(dist,Math.floor((car.x-START_X)/PPM));
-  if(dist>=nextCheckpoint){
+  while(dist>=nextCheckpoint){
+    const markerX=START_X+nextCheckpoint*PPM;
+    const pose=checkpointPose(markerX,v);
     runCoins+=15;
-    addPopup(car.x,car.y-110,'CHECKPOINT +15','#80deea');
+    checkpointStreak++;
+    addPopup(pose.x,pose.y-110,checkpointStreak>1?
+      'CHECKPOINT STREAK x'+checkpointStreak+'  +15':'CHECKPOINT +15','#80deea');
     sndBest();
+    lastCheckpointDist=nextCheckpoint;
+    checkpointX=pose.x;
+    checkpointState={dist:lastCheckpointDist,x:pose.x,y:pose.y,angle:pose.angle};
+    save.runCheckpointDist=lastCheckpointDist;
+    save.runCheckpointX=checkpointX;
+    save.runCheckpointY=pose.y;
+    save.runCheckpointAngle=pose.angle;
+    persist();
     nextCheckpoint+=500;
   }
   if(!beatBest&&save.best>0&&dist>save.best){beatBest=true;addPopup(car.x,car.y-110,'NEW BEST!','#ffeb3b');sndBest();}
